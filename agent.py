@@ -260,10 +260,15 @@ def build_web_search_query(event: AgentData) -> str:
     # Extract key terms from description if available
     if event.description:
         # Remove common stop words and extract meaningful terms
-        desc_lower = event.description.lower()
-        # Get first 15 words, filter out very short words (< 3 chars) and common words
+        # Common stop words that are rarely meaningful in search queries
+        stop_words = {
+            'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'her', 
+            'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 
+            'its', 'may', 'let', 'put', 'say', 'she', 'too', 'did', 'boy'
+        }
+        # Get first 15 words, filter out very short words (< 3 chars) and common stop words
         words = [w for w in event.description.split()[:15] 
-                if len(w) > 3 and w.lower() not in ['the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'her', 'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 'its', 'may', 'new', 'now', 'old', 'see', 'two', 'way', 'who', 'boy', 'did', 'its', 'let', 'put', 'say', 'she', 'too', 'use']]
+                if len(w) > 3 and w.lower() not in stop_words]
         
         if words:
             # Add unique meaningful words to query
@@ -308,8 +313,8 @@ async def research_with_web_search(event: AgentData) -> str:
 
         result = await retry_with_backoff(web_search_call)
         
-        if not result:
-            print("[PHASE 1] Empty response from web search")
+        if not result or not result.get("results"):
+            print("[PHASE 1] Empty response or no results from web search")
             return ""
 
         # Extract context from response
@@ -393,10 +398,15 @@ async def research_with_web_crawl(event: AgentData, max_urls: int = 5) -> str:
         if not result:
             print("[PHASE 1] Empty response from web crawl")
             return ""
-
-        # Extract context from response
-        # Expected response format: {"crawled_content": [...], "cost": 0.0}
+        
+        # Check if we have any actual content
         crawled_content = result.get("crawled_content", []) or result.get("results", [])
+        if not crawled_content:
+            print("[PHASE 1] No crawled content in response")
+            return ""
+
+        # Extract context from response (already checked above that content exists)
+        # Expected response format: {"crawled_content": [...], "cost": 0.0}
         cost = result.get("cost", 0.0)
         TOTAL_COST += cost
 
@@ -481,8 +491,12 @@ async def research_with_combined_web(event: AgentData) -> str:
             print("[PHASE 1] ✗ No search results, returning empty context")
             return ""
 
-        # Step 2: Extract URLs and crawl them
-        urls_to_crawl = [item.get("url") for item in search_results[:5] if item.get("url")]
+        # Step 2: Extract URLs and crawl them (filter out empty/None URLs)
+        urls_to_crawl = []
+        for item in search_results[:5]:
+            url = item.get("url", "").strip()
+            if url:  # Only add non-empty URLs
+                urls_to_crawl.append(url)
         
         if not urls_to_crawl:
             # Fallback: use search snippets if no URLs
@@ -502,6 +516,8 @@ async def research_with_combined_web(event: AgentData) -> str:
             return "\n".join(context_parts)[:5000]
 
         # Step 3: Crawl the URLs
+        # Note: This uses "urls" parameter (direct URL crawling) vs "query" + "count" 
+        # in research_with_web_crawl (search then crawl). Both are valid API patterns.
         async def web_crawl_call():
             async with httpx.AsyncClient(timeout=60.0) as client:
                 payload = {
