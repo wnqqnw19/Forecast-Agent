@@ -459,6 +459,16 @@ async def research_with_combined_web(event: AgentData) -> str:
             snippet = item.get("snippet", "") or item.get("description", "")
             if snippet:
                 context_parts.append(f"[Search {idx}] {title}\n{snippet}\n")
+        # Add crawled content
+        for idx, item in enumerate(crawled_content, 1):
+            title = item.get("title", "")
+            content = item.get("content", "") or item.get("text", "") or item.get("body", "")
+            url = item.get("url", "")
+            
+            if content:
+                content_preview = content[:600] if len(content) > 600 else content
+                context_parts.append(f"[Crawled {idx}] {title}\n{content_preview}\nSource: {url}\n")
+
         context = "\n".join(context_parts)
         if context:
             context = context[:5000]  # Limit total size
