@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import os
 import time
 from datetime import datetime
@@ -253,7 +254,56 @@ async def build_web_search_query(event: AgentData) -> str:
         if desc_words:
             query += " " + " ".join(desc_words)
     return query.strip()
-    
+
+async def research_with_web_search(event: AgentData) -> str:
+    """
+    Research event using web search endpoint.
+    Returns aggregated search results as context string.
+    """
+    global TOTAL_COST
+
+    try:
+        async def web_search_call():
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                payload = {
+                    "query": build_web_search_query(event),
+                    "count": 10,
+                    "run_id": RUN_ID,
+                }
+                response = await client.post(f"{DESEARCH_URL}/web/search", json=payload)
+                response.raise_for_status()
+                return response.json()
+        
+        result = await retry_with_backoff(web_search_call)
+        cost = result.get("cost", 0.0)
+        TOTAL_COST += cost
+
+        context_parts = []
+        for idx, item in enumerate(result[:10], 1):
+            title = item.get("title", "")
+            snippet = item.get("snippet", "") or item.get("description", "")
+            url = item.get("url", "")
+
+            if snippet:
+                context_parts.append(f"[Result {idx}] {title}\n{snippet}\n[Source: {url}\n]")
+        context = "\n".join(context_parts)
+
+        if context:
+            context = context[:5000]
+            preview = context[:300].replace("\n", " ")
+            print(f"[PHASE 1] Web search complete. Context length: {len(context)}")
+            print(f"[PHASE 1] Preview: {preview}...")
+            print(f"[PHASE 1] Cost: ${cost:.6f} | Total: ${TOTAL_COST:.6f}")
+            return context
+        else:
+            print("[PHASE 1] No context in response")
+            return ""
+    except Exception as e:
+        print(f"[PHASE 1] Web search failed: {e}. Continuing without context.")
+        return ""
+
+
+
 # =============================================================================
 # PHASE 2: FORECAST WITH LLM (CHUTES)
 # =============================================================================
