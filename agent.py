@@ -245,7 +245,15 @@ async def research_event(event: AgentData) -> str:
         print(f"[PHASE 1] Research failed: {e}. Continuing without context.")
         return ""
 
-
+async def build_web_search_query(event: AgentData) -> str:
+    """Build search query for web search from event data."""
+    query = event.title
+    if event.description:
+        desc_words = event.description.split()[:10]
+        if desc_words:
+            query += " " + " ".join(desc_words)
+    return query.strip()
+    
 # =============================================================================
 # PHASE 2: FORECAST WITH LLM (CHUTES)
 # =============================================================================
