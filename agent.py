@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import os
 import time
 from datetime import datetime
@@ -37,6 +36,10 @@ LLMS = [
 # Retry configuration
 MAX_RETRIES = 3
 BASE_BACKOFF = 1.5  # seconds
+
+# Research method configuration
+# Options: "ai_search", "web_search", "web_crawl", "combined_web", "auto"
+RESEARCH_METHOD = os.getenv("RESEARCH_METHOD", "combined_web")
 
 # Global cost tracking
 TOTAL_COST = 0.0
@@ -246,13 +249,36 @@ async def research_event(event: AgentData) -> str:
         print(f"[PHASE 1] Research failed: {e}. Continuing without context.")
         return ""
 
-async def build_web_search_query(event: AgentData) -> str:
-    """Build search query for web search from event data."""
-    query = event.title
+def build_web_search_query(event: AgentData) -> str:
+    """
+    Build optimized search query for web search from event data.
+    Extracts key terms from title and description for better search results.
+    """
+    # Start with the event title as primary query
+    query = event.title.strip()
+    
+    # Extract key terms from description if available
     if event.description:
-        desc_words = event.description.split()[:10]
-        if desc_words:
-            query += " " + " ".join(desc_words)
+        # Remove common stop words and extract meaningful terms
+        desc_lower = event.description.lower()
+        # Get first 15 words, filter out very short words (< 3 chars) and common words
+        words = [w for w in event.description.split()[:15] 
+                if len(w) > 3 and w.lower() not in ['the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'her', 'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 'its', 'may', 'new', 'now', 'old', 'see', 'two', 'way', 'who', 'boy', 'did', 'its', 'let', 'put', 'say', 'she', 'too', 'use']]
+        
+        if words:
+            # Add unique meaningful words to query
+            unique_words = []
+            seen = set()
+            for word in words:
+                word_lower = word.lower()
+                if word_lower not in seen:
+                    unique_words.append(word)
+                    seen.add(word_lower)
+                    if len(unique_words) >= 5:  # Limit to 5 additional terms
+                        break
+            if unique_words:
+                query += " " + " ".join(unique_words)
+    
     return query.strip()
 
 async def research_with_web_search(event: AgentData) -> str:
@@ -266,11 +292,13 @@ async def research_with_web_search(event: AgentData) -> str:
     try:
         async def web_search_call():
             async with httpx.AsyncClient(timeout=30.0) as client:
+                query = build_web_search_query(event)
                 payload = {
-                    "query": build_web_search_query(event),
+                    "query": query,
                     "count": 10,  # Number of search results to fetch
                     "run_id": RUN_ID,
                 }
+                print(f"[PHASE 1] Web search query: {query[:100]}...")
                 response = await client.post(
                     f"{DESEARCH_URL}/web/search",
                     json=payload
@@ -279,6 +307,10 @@ async def research_with_web_search(event: AgentData) -> str:
                 return response.json()
 
         result = await retry_with_backoff(web_search_call)
+        
+        if not result:
+            print("[PHASE 1] Empty response from web search")
+            return ""
 
         # Extract context from response
         # Expected response format: {"results": [...], "cost": 0.0}
@@ -286,34 +318,45 @@ async def research_with_web_search(event: AgentData) -> str:
         cost = result.get("cost", 0.0)
         TOTAL_COST += cost
 
-        # Aggregate search results into context
+        # Aggregate search results into context with better formatting
         context_parts = []
         for idx, item in enumerate(results[:10], 1):  # Limit to 10 results
-            title = item.get("title", "")
-            snippet = item.get("snippet", "") or item.get("description", "")
-            url = item.get("url", "")
+            title = item.get("title", "").strip()
+            snippet = (item.get("snippet", "") or item.get("description", "")).strip()
+            url = item.get("url", "").strip()
             
-            if snippet:
-                context_parts.append(
-                    f"[Result {idx}] {title}\n{snippet}\nSource: {url}\n"
-                )
+            if snippet and title:
+                # Format: Title, snippet, and source URL
+                formatted_result = f"--- Result {idx} ---\nTitle: {title}\nContent: {snippet}"
+                if url:
+                    formatted_result += f"\nSource: {url}"
+                formatted_result += "\n"
+                context_parts.append(formatted_result)
 
         context = "\n".join(context_parts)
         
         if context:
             context = context[:5000]  # Limit size
             preview = context[:300].replace("\n", " ")
-            print(f"[PHASE 1] Web search complete. Results: {len(results)}, Context length: {len(context)}")
-            print(f"[PHASE 1] Preview: {preview}...")
+            print(f"[PHASE 1] ✓ Web search complete")
+            print(f"[PHASE 1]   Results found: {len(results)}")
+            print(f"[PHASE 1]   Context length: {len(context)} chars")
+            print(f"[PHASE 1]   Preview: {preview}...")
         else:
-            print("[PHASE 1] No results from web search")
+            print("[PHASE 1] ✗ No results from web search")
 
         print(f"[PHASE 1] Cost: ${cost:.6f} | Total: ${TOTAL_COST:.6f}")
 
         return context
 
+    except httpx.HTTPStatusError as e:
+        print(f"[PHASE 1] Web search HTTP error {e.response.status_code}: {e}")
+        return ""
+    except httpx.TimeoutException as e:
+        print(f"[PHASE 1] Web search timeout: {e}")
+        return ""
     except Exception as e:
-        print(f"[PHASE 1] Web search failed: {e}. Continuing without context.")
+        print(f"[PHASE 1] Web search failed: {type(e).__name__}: {e}. Continuing without context.")
         return ""
 
 async def research_with_web_crawl(event: AgentData, max_urls: int = 5) -> str:
@@ -326,16 +369,18 @@ async def research_with_web_crawl(event: AgentData, max_urls: int = 5) -> str:
         max_urls: Maximum number of URLs to crawl (default: 5)
     """
     global TOTAL_COST
-    print("[PHASE 1] Researching event via Web Crawl Search...")
+    print(f"[PHASE 1] Researching event via Web Crawl Search (max {max_urls} URLs)...")
 
     try:
         async def web_crawl_call():
             async with httpx.AsyncClient(timeout=60.0) as client:  # Longer timeout for crawling
+                query = build_web_search_query(event)
                 payload = {
-                    "query": build_web_search_query(event),
+                    "query": query,
                     "count": max_urls,  # Number of URLs to crawl
                     "run_id": RUN_ID,
                 }
+                print(f"[PHASE 1] Web crawl query: {query[:100]}...")
                 response = await client.post(
                     f"{DESEARCH_URL}/web/crawl",
                     json=payload
@@ -344,6 +389,10 @@ async def research_with_web_crawl(event: AgentData, max_urls: int = 5) -> str:
                 return response.json()
 
         result = await retry_with_backoff(web_crawl_call)
+        
+        if not result:
+            print("[PHASE 1] Empty response from web crawl")
+            return ""
 
         # Extract context from response
         # Expected response format: {"crawled_content": [...], "cost": 0.0}
@@ -351,36 +400,50 @@ async def research_with_web_crawl(event: AgentData, max_urls: int = 5) -> str:
         cost = result.get("cost", 0.0)
         TOTAL_COST += cost
 
-        # Aggregate crawled content into context
+        # Aggregate crawled content into context with better formatting
         context_parts = []
         for idx, item in enumerate(crawled_content[:max_urls], 1):
-            title = item.get("title", "")
-            content = item.get("content", "") or item.get("text", "") or item.get("body", "")
-            url = item.get("url", "")
+            title = item.get("title", "").strip()
+            content = (item.get("content", "") or item.get("text", "") or item.get("body", "")).strip()
+            url = item.get("url", "").strip()
             
             if content:
                 # Truncate individual content to avoid overwhelming context
-                content_preview = content[:800] if len(content) > 800 else content
-                context_parts.append(
-                    f"[Crawled {idx}] {title}\n{content_preview}\nSource: {url}\n"
-                )
+                # Keep more content for crawled results since they're more detailed
+                content_preview = content[:1000] if len(content) > 1000 else content
+                if len(content) > 1000:
+                    content_preview += "... [truncated]"
+                
+                formatted_result = f"--- Crawled Content {idx} ---\nTitle: {title}\nContent: {content_preview}"
+                if url:
+                    formatted_result += f"\nSource: {url}"
+                formatted_result += "\n"
+                context_parts.append(formatted_result)
 
         context = "\n".join(context_parts)
         
         if context:
             context = context[:5000]  # Limit total size
             preview = context[:300].replace("\n", " ")
-            print(f"[PHASE 1] Web crawl complete. URLs crawled: {len(crawled_content)}, Context length: {len(context)}")
-            print(f"[PHASE 1] Preview: {preview}...")
+            print(f"[PHASE 1] ✓ Web crawl complete")
+            print(f"[PHASE 1]   URLs crawled: {len(crawled_content)}")
+            print(f"[PHASE 1]   Context length: {len(context)} chars")
+            print(f"[PHASE 1]   Preview: {preview}...")
         else:
-            print("[PHASE 1] No content from web crawl")
+            print("[PHASE 1] ✗ No content from web crawl")
 
         print(f"[PHASE 1] Cost: ${cost:.6f} | Total: ${TOTAL_COST:.6f}")
 
         return context
 
+    except httpx.HTTPStatusError as e:
+        print(f"[PHASE 1] Web crawl HTTP error {e.response.status_code}: {e}")
+        return ""
+    except httpx.TimeoutException as e:
+        print(f"[PHASE 1] Web crawl timeout: {e}")
+        return ""
     except Exception as e:
-        print(f"[PHASE 1] Web crawl failed: {e}. Continuing without context.")
+        print(f"[PHASE 1] Web crawl failed: {type(e).__name__}: {e}. Continuing without context.")
         return ""
 
 async def research_with_combined_web(event: AgentData) -> str:
@@ -412,10 +475,10 @@ async def research_with_combined_web(event: AgentData) -> str:
         TOTAL_COST += search_cost
         
         search_results = search_result.get("results", [])
-        print(f"[PHASE 1] Web search found {len(search_results)} results. Cost: ${search_cost:.6f}")
+        print(f"[PHASE 1] ✓ Web search found {len(search_results)} results. Cost: ${search_cost:.6f}")
 
         if not search_results:
-            print("[PHASE 1] No search results, returning empty context")
+            print("[PHASE 1] ✗ No search results, returning empty context")
             return ""
 
         # Step 2: Extract URLs and crawl them
@@ -424,11 +487,18 @@ async def research_with_combined_web(event: AgentData) -> str:
         if not urls_to_crawl:
             # Fallback: use search snippets if no URLs
             context_parts = []
+            context_parts.append("=== SEARCH RESULTS (No URLs to crawl) ===\n")
             for idx, item in enumerate(search_results, 1):
-                title = item.get("title", "")
-                snippet = item.get("snippet", "") or item.get("description", "")
-                if snippet:
-                    context_parts.append(f"[Result {idx}] {title}\n{snippet}\n")
+                title = item.get("title", "").strip()
+                snippet = (item.get("snippet", "") or item.get("description", "")).strip()
+                url = item.get("url", "").strip()
+                
+                if snippet and title:
+                    formatted_result = f"--- Result {idx} ---\nTitle: {title}\nContent: {snippet}"
+                    if url:
+                        formatted_result += f"\nSource: {url}"
+                    formatted_result += "\n"
+                    context_parts.append(formatted_result)
             return "\n".join(context_parts)[:5000]
 
         # Step 3: Crawl the URLs
@@ -450,41 +520,124 @@ async def research_with_combined_web(event: AgentData) -> str:
         TOTAL_COST += crawl_cost
 
         crawled_content = crawl_result.get("crawled_content", []) or crawl_result.get("results", [])
-        print(f"[PHASE 1] Crawled {len(crawled_content)} URLs. Cost: ${crawl_cost:.6f}")
+        print(f"[PHASE 1] ✓ Crawled {len(crawled_content)} URLs. Cost: ${crawl_cost:.6f}")
         context_parts = []
         
-        # Add search snippets for context
-        for idx, item in enumerate(search_results[:3], 1):
-            title = item.get("title", "")
-            snippet = item.get("snippet", "") or item.get("description", "")
-            if snippet:
-                context_parts.append(f"[Search {idx}] {title}\n{snippet}\n")
-        # Add crawled content
-        for idx, item in enumerate(crawled_content, 1):
-            title = item.get("title", "")
-            content = item.get("content", "") or item.get("text", "") or item.get("body", "")
-            url = item.get("url", "")
-            
-            if content:
-                content_preview = content[:600] if len(content) > 600 else content
-                context_parts.append(f"[Crawled {idx}] {title}\n{content_preview}\nSource: {url}\n")
+        # Add search snippets for context (quick overview)
+        if search_results:
+            context_parts.append("=== SEARCH RESULTS OVERVIEW ===\n")
+            for idx, item in enumerate(search_results[:3], 1):
+                title = item.get("title", "").strip()
+                snippet = (item.get("snippet", "") or item.get("description", "")).strip()
+                url = item.get("url", "").strip()
+                
+                if snippet and title:
+                    formatted_result = f"--- Search Result {idx} ---\nTitle: {title}\nSnippet: {snippet}"
+                    if url:
+                        formatted_result += f"\nSource: {url}"
+                    formatted_result += "\n"
+                    context_parts.append(formatted_result)
+        
+        # Add crawled content (detailed information)
+        if crawled_content:
+            context_parts.append("\n=== DETAILED CRAWLED CONTENT ===\n")
+            for idx, item in enumerate(crawled_content, 1):
+                title = item.get("title", "").strip()
+                content = (item.get("content", "") or item.get("text", "") or item.get("body", "")).strip()
+                url = item.get("url", "").strip()
+                
+                if content:
+                    # Keep more content for crawled results
+                    content_preview = content[:800] if len(content) > 800 else content
+                    if len(content) > 800:
+                        content_preview += "... [truncated]"
+                    
+                    formatted_result = f"--- Crawled Content {idx} ---\nTitle: {title}\nContent: {content_preview}"
+                    if url:
+                        formatted_result += f"\nSource: {url}"
+                    formatted_result += "\n"
+                    context_parts.append(formatted_result)
 
         context = "\n".join(context_parts)
         if context:
             context = context[:5000]  # Limit total size
             preview = context[:300].replace("\n", " ")
-            print(f"[PHASE 1] Combined research complete. Context length: {len(context)}")
-            print(f"[PHASE 1] Preview: {preview}...")
+            print(f"[PHASE 1] ✓ Combined research complete")
+            print(f"[PHASE 1]   Search results: {len(search_results)}")
+            print(f"[PHASE 1]   Crawled URLs: {len(crawled_content)}")
+            print(f"[PHASE 1]   Context length: {len(context)} chars")
+            print(f"[PHASE 1]   Preview: {preview}...")
         else:
-            print("[PHASE 1] No content from combined research")
+            print("[PHASE 1] ✗ No content from combined research")
 
         print(f"[PHASE 1] Total cost: ${search_cost + crawl_cost:.6f} | Cumulative: ${TOTAL_COST:.6f}")
 
         return context
 
-    except Exception as e:
-        print(f"[PHASE 1] Combined web research failed: {e}. Continuing without context.")
+    except httpx.HTTPStatusError as e:
+        print(f"[PHASE 1] Combined web research HTTP error {e.response.status_code}: {e}")
         return ""
+    except httpx.TimeoutException as e:
+        print(f"[PHASE 1] Combined web research timeout: {e}")
+        return ""
+    except Exception as e:
+        print(f"[PHASE 1] Combined web research failed: {type(e).__name__}: {e}. Continuing without context.")
+        return ""
+
+
+async def research_event_with_fallback(event: AgentData, method: str = "auto") -> str:
+    """
+    Research event using specified method with intelligent fallback chain.
+    
+    Args:
+        event: Event data to research
+        method: Research method to use. Options:
+            - "ai_search": Use AI-powered search (original method)
+            - "web_search": Use web search only (fast, snippets)
+            - "web_crawl": Use web crawl only (slow, detailed)
+            - "combined_web": Use web search + crawl (comprehensive)
+            - "auto": Try combined_web, fallback to web_search, then ai_search
+    
+    Returns:
+        Context string from research
+    """
+    if method == "auto":
+        # Intelligent fallback chain: try best method first, fallback if needed
+        methods_to_try = [
+            ("combined_web", research_with_combined_web),
+            ("web_search", research_with_web_search),
+            ("ai_search", research_event),
+        ]
+        
+        for method_name, research_func in methods_to_try:
+            try:
+                print(f"[PHASE 1] → Attempting research method: {method_name}")
+                context = await research_func(event)
+                if context and len(context.strip()) > 50:  # Ensure we got meaningful content
+                    print(f"[PHASE 1] ✓ Successfully used method: {method_name}")
+                    return context
+                else:
+                    print(f"[PHASE 1] ✗ Method {method_name} returned insufficient context ({len(context) if context else 0} chars), trying next...")
+            except Exception as e:
+                print(f"[PHASE 1] ✗ Method {method_name} failed: {type(e).__name__}: {e}, trying next...")
+                continue
+        
+        print("[PHASE 1] ✗ All research methods failed, returning empty context")
+        return ""
+    
+    elif method == "ai_search":
+        return await research_event(event)
+    elif method == "web_search":
+        return await research_with_web_search(event)
+    elif method == "web_crawl":
+        return await research_with_web_crawl(event)
+    elif method == "combined_web":
+        return await research_with_combined_web(event)
+    else:
+        print(f"[WARNING] Unknown research method: {method}, using auto fallback")
+        return await research_event_with_fallback(event, "auto")
+
+
 # =============================================================================
 # PHASE 2: FORECAST WITH LLM (CHUTES)
 # =============================================================================
@@ -637,8 +790,15 @@ async def run_agent(event: AgentData) -> dict:
         print("[WARNING] No models available. Will attempt with preferred list anyway.")
         available_models = LLMS
 
-    # Phase 1: Research
-    context = await research_event(event)
+    # Phase 1: Research (using configured method with fallback)
+    print(f"[AGENT] Research method: {RESEARCH_METHOD}")
+    print(f"[AGENT] Event: {event.title[:80]}...")
+    context = await research_event_with_fallback(event, method=RESEARCH_METHOD)
+    
+    if context:
+        print(f"[AGENT] ✓ Research phase complete ({len(context)} chars of context)")
+    else:
+        print(f"[AGENT] ⚠ Research phase completed with no context (will proceed with event description only)")
 
     # Phase 2: Forecast
     result = await forecast_with_llm(event, context, available_models)
