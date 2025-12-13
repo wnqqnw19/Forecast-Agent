@@ -1,253 +1,33 @@
-(venv) root@95-217-87-233 ~/numinous # numi test-agent --agent-file neurons/miner/agents/my_agent_1210_v1.py
-
-╭────────────────────────────────────╮
-│                                    │
-│  ✨ Numinous - Agent Testing Tool  │
-│                                    │
-╰────────────────────────────────────╯
-
-
-Checking requirements...
-
-  ✓ Docker daemon running
-  ✓ Sandbox image built
-  ✓ Gateway health check (http://localhost:8000)
-  ✓ Environment variables
-    • CHUTES_API_KEY: ✓
-    • DESEARCH_API_KEY: ✓
-
-✓ All checks passed!
-
-✓ Selected agent: my_agent_1210_v1.py
-
-
-╭────────┬────────────────────────────────╮
-│  1     │  Single event test (quick)     │
-│  2     │  Multiple events test (batch)  │
-╰────────┴────────────────────────────────╯
-
-Select test mode (1): 2
-
-╭────────┬───────────────────────────────╮
-│  1     │  Live events (from Numinous)  │
-│  2     │  Manual input (custom event)  │
-╰────────┴───────────────────────────────╯
-
-Select event source (1): 1
-
-                                                      📋 Live Events (Page 1)                                                      
-╭────────┬──────────────────────────────────────────────────────────────────────────────────┬──────────────┬──────────────────────╮
-│ #      │ Title                                                                            │ Market Type  │ Cutoff               │
-├────────┼──────────────────────────────────────────────────────────────────────────────────┼──────────────┼──────────────────────┤
-│ 1      │ Will Elon Musk post 180-199 tweets from December 5 to December 12, 2025?         │ LLM          │ Dec 12, 2025 00:00 … │
-│ 2      │ Will West Bromwich Albion FC win on 2025-12-12?                                  │ LLM          │ Dec 12, 2025 00:00 … │
-│ 3      │ Will Elon Musk post 240-259 tweets from December 5 to December 12, 2025?         │ LLM          │ Dec 12, 2025 00:00 … │
-│ 4      │ Will Kasımpaşa SK win on 2025-12-12?                                             │ LLM          │ Dec 12, 2025 00:00 … │
-│ 5      │ Will the Congressional Budget Office release a public report analyzing the       │ LLM          │ Dec 12, 2025 00:00 … │
-│        │ fiscal impact of extending Affordable Care Act subsidies by December 11, 2025?   │              │                      │
-│ 6      │ Will the Institute for the Study of War (ISW) daily map show 'Assessed Russian   │ LLM          │ Dec 12, 2025 00:00 … │
-│        │ Advance in Ukraine' within the administrative boundaries of Lyman by 11:59 PM ET │              │                      │
-│        │ on December 11, 2025?                                                            │              │                      │
-│ 7      │ Will Lando Norris achieve the fastest lap in Practice 2 at the 2025 F1 Abu Dhabi │ LLM          │ Dec 12, 2025 00:00 … │
-│        │ Grand Prix?                                                                      │              │                      │
-│ 8      │ Will Cultural y Deportiva Leonesa vs. SD Huesca end in a draw?                   │ LLM          │ Dec 12, 2025 00:00 … │
-│ 9      │ Will the December 2025 FOMC decision result in no change with ≤2 dissents?       │ LLM          │ Dec 12, 2025 00:00 … │
-│ 10     │ Will Elon Musk post 220-239 tweets from December 5 to December 12, 2025?         │ LLM          │ Dec 12, 2025 00:00 … │
-│ 11     │ Will En Avant Guingamp win on 2025-12-12?                                        │ LLM          │ Dec 12, 2025 00:00 … │
-│ 12     │ Will the IBGE report that Brazil's annual IPCA inflation rate for November 2025  │ LLM          │ Dec 12, 2025 03:00 … │
-│        │ is at or below 4.5% in the release published between December 8 and December 11, │              │                      │
-│        │ 2025?                                                                            │              │                      │
-│ 13     │ Will 1. FC Union Berlin vs. RB Leipzig end in a draw?                            │ LLM          │ Dec 12, 2025 00:00 … │
-│ 14     │ Will Elon Musk post 380-399 tweets from December 5 to December 12, 2025?         │ LLM          │ Dec 12, 2025 00:00 … │
-│ 15     │ Real Sociedad de Fútbol vs. Girona FC: Both Teams to Score                       │ LLM          │ Dec 12, 2025 00:00 … │
-╰────────┴──────────────────────────────────────────────────────────────────────────────────┴──────────────┴──────────────────────╯
-
-Options:
-  • Enter event numbers from ANY loaded page (1-15)
-  • Current page: 1-15
-  • Examples: '1,3,5' or '1-30' or '5-15,20,25-30'
-  • Type 'all' to select ALL loaded events (across all pages)
-  • Type 'next' to load and view next page
-
-Select event(s) or navigate (all): 1-10
-✓ Selected 10 event(s)
-
-
-🚀 Initializing sandbox environment...
-
-
-Select wallet for sandbox initialization
-(This wallet is only used for the signing proxy, not for uploading)
-
-                            📋 Available Wallets                             
-╭──────┬────────┬────────┬──────────────────────────────────────────────────╮
-│ #    │ Wallet │ Hotkey │ Address                                          │
-├──────┼────────┼────────┼──────────────────────────────────────────────────┤
-│ 1    │ lmck02 │ lmhk01 │ 5Concj1ZLHzBa35QU2wNM133FzMqXVb6DQochZmRx9zp4ZCN │
-│ 2    │ lmck02 │ lmhk02 │ 5G9MWGAFwJPd9DSrTxAoZjusdFNBZEVwHa4jeqENkSetb7s5 │
-│ 3    │ lmck02 │ lmhk03 │ 5CX2dKc3d5GkJbiMBWrJQQerMuJCZJw5AghmggasEm5weh6u │
-│ 4    │ lmck02 │ lmhk04 │ 5Dr86274GFZL6GbSTUgqP8jxq4fzE5nqTy6MEseHbW8JCwUg │
-│ 5    │ lmck02 │ lmhk05 │ 5GxZiQkmowuvF8jBUjWmChbZjYUem9yuyZhGCzPHbVyBkzs7 │
-│ 6    │ lmck02 │ lmhk06 │ 5EevaLZz5kXt2sac8FEWWpZr2pZ2Mg6WQTMKNR6K8fypRSPM │
-│ 7    │ lmck02 │ lmhk07 │ 5G1MviJQJz9kgmcA6ST9o6YHfPSKzEeREMJBsj9FvWvx8hiW │
-│ 8    │ lmck02 │ lmhk08 │ 5EHPero86PngBy6AeT3LQZPPdz6EqEmzq5uPbQuqAn4oKZrL │
-│ 9    │ lmck02 │ lmhk09 │ 5E1hjK6WZDPradpDah7SKAfGh7YBSWEaJyEEHSY8sM8EXTCm │
-│ 10   │ lmck02 │ lmhk10 │ 5GbMP8Squk7hEc7auKveeC33V4i7P81y2CKsopN6tXFapJx3 │
-│ 11   │ lmck01 │ lmhk01 │ 5FKWvDYkdbtJkAUVBM5ugDz5o3XKrfpGmyqcXkf9BEUTYhe2 │
-│ 12   │ lmck01 │ lmhk02 │ 5EUgyi6jTaceYRSqQ4a2qAw9KKpqe4rQuDTazTW2sZLHaAuF │
-│ 13   │ lmck01 │ lmhk03 │ 5G96izt5W33nKqQeHxdfjhTzktkCiJ5qD8vWm7cgaX27MFVE │
-│ 14   │ lmck01 │ lmhk04 │ 5Ejcp9tRoGPXTSV8AksQ9YsxdhJyWWfXPC7vs5NACHuuZYtC │
-│ 15   │ lmck01 │ lmhk05 │ 5E6u9ZvS4bZcVZpXXkYorQx5HLrbq8f14o3KD1n8tjYhbQnV │
-│ 16   │ lmck01 │ lmhk06 │ 5GuJyuEXEVD397U7suyZ8YgUsciYBphKs75VT7FoFWw3jAa6 │
-│ 17   │ lmck01 │ lmhk07 │ 5H6zmJFVg2bNn7Hi77kckag7rkdzEELdPz1jt1zaiXj7dyaU │
-│ 18   │ lmck01 │ lmhk08 │ 5FCpfgBeQLEMPZ74Bxe5UbEy4xFmzX2Tw4ShmRvQTRAgzymT │
-│ 19   │ lmck01 │ lmhk09 │ 5FXJeDo6obRJ7ieJSD7my74ZZDcd4eoycZrZX6KYZd4F75kq │
-│ 20   │ lmck01 │ lmhk10 │ 5ES9S6Yg8wMkh3ZRyEWwW3Z131SBYKE39McW6vsMcKZ7g2Hu │
-│ 21   │ lmck05 │ lmhk01 │ 5HQcdqpXGwh3NBTFSbw2a2oRJEaEzdcytsQceN3FhN8S5t9U │
-│ 22   │ lmck05 │ lmhk02 │ 5ExdgWh4mJqKhTLQxf1en35cM2zhnVZkyBRuSBCG7qhRvNCV │
-│ 23   │ lmck05 │ lmhk03 │ 5CABuezSMGCtn6NkmWVGFJK7SmcB55AugtKaRA3H7K5A12pQ │
-│ 24   │ lmck05 │ lmhk04 │ 5HggBrWufJLSjv3Wb1W8uNGSwHwJKKLtkHxAtMfkPn2LsbLf │
-│ 25   │ lmck05 │ lmhk05 │ 5HgKA8QSarqPGkkvKzNP9wZdQZYw4GeZF7pqdGe18FVedXAG │
-│ 26   │ lmck05 │ lmhk06 │ 5C7jQAd9sVuAJWGdnnRHRgv6wEsZTPHKD38msKhCLp6KBQvr │
-│ 27   │ lmck05 │ lmhk07 │ 5Eswoi3i7cWoidJrYiE2BdWi4btM8kutar6X1jfZRCBQNNtn │
-│ 28   │ lmck05 │ lmhk08 │ 5DodmKbWZQKgki9G1HEghS1XmJNufZt9hBVNjoxZvyriHDhU │
-│ 29   │ lmck05 │ lmhk09 │ 5CATmoqzZuTvMnqwKxp5z4Po9g31oiafEGqUtrYdwQevRM2t │
-│ 30   │ lmck05 │ lmhk10 │ 5FRFcumPRuZHVNb9YoZyNDBUkNPorFKTe6EwCbULFuyTCndG │
-│ 31   │ lmck03 │ lmhk01 │ 5CAzn9JEFtp6NVzs7GS99mDRBWg4rz4yzsDKNpr7Fvh4ztpW │
-│ 32   │ lmck03 │ lmhk02 │ 5FeZ3twJSweccnQE9QULCwBE5PjskyA21R5KjR3RmBk3LUU5 │
-│ 33   │ lmck03 │ lmhk03 │ 5GsJgR8BWYDVkEj2kJwcTZ6CDMcqUieCqgCUnEAXz5tg39AY │
-│ 34   │ lmck03 │ lmhk04 │ 5FHRzfZpaXpKFXdV3FiPgpjztj3oXGT4t71QQXkcRUt4nTAX │
-│ 35   │ lmck03 │ lmhk05 │ 5H442nyW9E3x9TCMhzcGTt3WaoZRL1xBoeWrf4yoNUQEuvA5 │
-│ 36   │ lmck03 │ lmhk06 │ 5FC6kZAsYJDCxa6qV4vAEQZ7h9x56JGpVHmZQTUm61rGg2fo │
-│ 37   │ lmck03 │ lmhk07 │ 5FRNaTXPbbz1FfUJjcwY8NRn4HYN2KE1hApg7WocKy6fnBxo │
-│ 38   │ lmck03 │ lmhk08 │ 5FBrAJMa9X58g5BxocpE3cqDVJhZVxAsrF2VSMaytsMfoxey │
-│ 39   │ lmck03 │ lmhk09 │ 5Dqvrg2NLFUCUMCaSmA8bDQ6dRyW4zW7z6XXrv4VW57TRhCy │
-│ 40   │ lmck03 │ lmhk10 │ 5GeQjhQaRd8CcSLxyatapdnqqTmRsGSk8hG6KC3mv2FyaRxs │
-╰──────┴────────┴────────┴──────────────────────────────────────────────────╯
-
-Select wallet (1): 33
-✓ Loaded wallet: lmck03/lmhk03
-
-Building Docker images (if needed)...
-✓ Sandbox environment ready
-
-Test Configuration:
-  • Agent: my_agent_1210_v1.py
-  • Events: 10
-
-Max concurrent sandboxes (10): 10
-Running with max 10 concurrent sandbox(es)
-
-  Running tests ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100%
-
-Cleaning up sandbox environment...
-✓ Cleanup complete
-
-
-╭────────────── 📋 Test Summary ───────────────╮
-│                                              │
-│    🤖 Agent           my_agent_1210_v1.py    │
-│    📊 Total Tests     10                     │
-│    ✅ Passed          10 (100.0%)            │
-│    ❌ Failed          0                      │
-│    ⏱️  Duration        36.57s                 │
-│    📈 Avg Time        3.66s per test         │
-│                                              │
-╰──────────────────────────────────────────────╯
-
-                                                                   📊 Detailed Results                                                                   
-╭──────┬──────────────────────────────────────────┬────────────┬──────────────┬──────────────────────────────────────────────────────────────┬──────────╮
-│ #    │ Event                                    │ Status     │   Prediction │ Reasoning                                                    │     Time │
-├──────┼──────────────────────────────────────────┼────────────┼──────────────┼──────────────────────────────────────────────────────────────┼──────────┤
-│ 1    │ Will Elon Musk post 180-199 tweets from  │ ✓ PASS     │       0.2500 │ Historical data suggests Musk averages 10-15 qualifying      │   24.31s │
-│      │ December 5 to December 12, 2025?         │            │              │ posts/day, making 180-199 posts/week (~25-28/day) a          │          │
-│      │                                          │            │              │ significant outlier requiring unusually high activity. While │          │
-│      │                                          │            │              │ possible during major events (e.g., product launches or      │          │
-│      │                                          │            │              │ controversies), this volume exceeds typical spikes. Key      │          │
-│      │                                          │            │              │ uncertainties include Musk's future platform engagement and  │          │
-│      │                                          │            │              │ unforeseen events in 2025. Confidence is moderate due to     │          │
-│      │                                          │            │              │ consistent historical patterns but limited by the distant    │          │
-│      │                                          │            │              │ timeframe.                                                   │          │
-│ 2    │ Will West Bromwich Albion FC win on      │ ✓ PASS     │       0.3500 │ The prediction reflects football's base win rate (33-40% for │   18.82s │
-│      │ 2025-12-12?                              │            │              │ average teams) adjusted for high uncertainty. Key unknowns   │          │
-│      │                                          │            │              │ include the opponent's strength, team form in 2025, and      │          │
-│      │                                          │            │              │ match location - all critical factors unstated in the        │          │
-│      │                                          │            │              │ prompt. Without current performance data or context about    │          │
-│      │                                          │            │              │ the competition type (league/cup), this estimate remains     │          │
-│      │                                          │            │              │ conservative and broadly anchored to historical averages for │          │
-│      │                                          │            │              │ mid-tier English clubs.                                      │          │
-│ 3    │ Will Elon Musk post 240-259 tweets from  │ ✓ PASS     │       0.2000 │ The forecast reflects Elon Musk's historical posting         │   20.68s │
-│      │ December 5 to December 12, 2025?         │            │              │ patterns (typically 5-10 tweets/day, totaling 35-70/week)    │          │
-│      │                                          │            │              │ being dramatically exceeded to meet the 240-259 range        │          │
-│      │                                          │            │              │ (34-37/day). While Musk exhibits sporadic bursts of          │          │
-│      │                                          │            │              │ activity, sustained output at this volume would be           │          │
-│      │                                          │            │              │ unprecedented. Key uncertainties include potential           │          │
-│      │                                          │            │              │ platform/policy changes by 2025 and Musk's evolving          │          │
-│      │                                          │            │              │ priorities, but current behavioral baselines strongly        │          │
-│      │                                          │            │              │ suggest this outcome is highly unlikely though not           │          │
-│      │                                          │            │              │ impossible.                                                  │          │
-│ 4    │ Will Kasımpaşa SK win on 2025-12-12?     │ ✓ PASS     │       0.3500 │ This estimate reflects the base win probability for a        │   16.83s │
-│      │                                          │            │              │ mid-table Süper Lig club like Kasımpaşa SK against an        │          │
-│      │                                          │            │              │ average opponent, adjusted for significant uncertainties.    │          │
-│      │                                          │            │              │ Key unknowns include the specific opponent, home/away        │          │
-│      │                                          │            │              │ status, and squad changes over the 18-month horizon before   │          │
-│      │                                          │            │              │ the match. The probability incorporates typical soccer match │          │
-│      │                                          │            │              │ dynamics where outright wins by any single team often fall   │          │
-│      │                                          │            │              │ between 30-40% in balanced competitions, tempered by lack of │          │
-│      │                                          │            │              │ current team-specific data.                                  │          │
-│ 5    │ Will the Congressional Budget Office     │ ✓ PASS     │       0.6500 │ The probability reflects the CBO's institutional tendency to │   27.28s │
-│      │ release a public report analyzing the    │            │              │ publish fiscal analyses for major policy extensions (base    │          │
-│      │ fiscal impact of extending Affordable    │            │              │ rate ~60-70% for comparable ACA-related reports) and the     │          │
-│      │ Care Act subsidies by December 11, 2025? │            │              │ high likelihood of Congressional attention to subsidy        │          │
-│      │                                          │            │              │ renewals near fiscal deadlines. Key uncertainties include    │          │
-│      │                                          │            │              │ the legislative calendar priority of ACA subsidies in late   │          │
-│      │                                          │            │              │ 2025 and potential delays in CBO report production. Limited  │          │
-│      │                                          │            │              │ visibility into 2025-specific legislative agendas prevents   │          │
-│      │                                          │            │              │ higher confidence.                                           │          │
-│ 6    │ Will the Institute for the Study of War  │ ✓ PASS     │       0.3500 │ The estimate balances historical precedent of gradual        │   13.53s │
-│      │ (ISW) daily map show 'Assessed Russian   │            │              │ Russian territorial advances in Donetsk Oblast against       │          │
-│      │ Advance in Ukraine' within the           │            │              │ Ukraine's demonstrated defensive capabilities and            │          │
-│      │ administrative boundaries of Lyman by    │            │              │ uncertainty over a 2-year timeframe. Key factors include     │          │
-│      │ 11:59 PM ET on December 11, 2025?        │            │              │ frontline volatility near Lyman (previously contested in     │          │
-│      │                                          │            │              │ 2022) and unknowns about future military aid/strategic       │          │
-│      │                                          │            │              │ shifts. Confidence is moderate-low due to the extended       │          │
-│      │                                          │            │              │ timeline and unpredictable conflict dynamics.                │          │
-│ 7    │ Will Lando Norris achieve the fastest    │ ✓ PASS     │       0.1200 │ This estimate reflects Lando Norris' competitive potential   │   26.18s │
-│      │ lap in Practice 2 at the 2025 F1 Abu     │            │              │ in a top-tier McLaren team balanced against F1 practice      │          │
-│      │ Dhabi Grand Prix?                        │            │              │ session variability. Base rates suggest ~10-15% odds for any │          │
-│      │                                          │            │              │ top driver (given 6-8 realistic contenders), with            │          │
-│      │                                          │            │              │ uncertainties around 2025 car performance, team strategies   │          │
-│      │                                          │            │              │ prioritizing long-run data over lap times, and strong        │          │
-│      │                                          │            │              │ competition from drivers like Verstappen or Leclerc. Limited │          │
-│      │                                          │            │              │ information about 2025-specific conditions adds moderate     │          │
-│      │                                          │            │              │ confidence variance.                                         │          │
-│ 8    │ Will Cultural y Deportiva Leonesa vs. SD │ ✓ PASS     │       0.3000 │ The base rate for draws in Spanish lower-tier football is    │   26.46s │
-│      │ Huesca end in a draw?                    │            │              │ approximately 25-30%, with potential slight elevation due to │          │
-│      │                                          │            │              │ Cultural Leonesa's home advantage against a stronger Huesca  │          │
-│      │                                          │            │              │ side. Key uncertainties include unavailable 2025 team form   │          │
-│      │                                          │            │              │ data and potential lineup changes, while the rare            │          │
-│      │                                          │            │              │ cancellation clause has negligible weight. This estimate     │          │
-│      │                                          │            │              │ balances typical draw frequency with the strategic dynamic   │          │
-│      │                                          │            │              │ of an underdog hosting a favored team.                       │          │
-│ 9    │ Will the December 2025 FOMC decision     │ ✓ PASS     │       0.6500 │ The probability reflects historical patterns of FOMC         │   25.46s │
-│      │ result in no change with ≤2 dissents?    │            │              │ decisions (typically status quo with ≤2 dissents during      │          │
-│      │                                          │            │              │ stable economic conditions) and assumes inflation will       │          │
-│      │                                          │            │              │ approach the Fed's 2% target by late 2025. Key uncertainties │          │
-│      │                                          │            │              │ include unforeseen economic shocks and potential shifts in   │          │
-│      │                                          │            │              │ committee composition affecting dissent likelihood.          │          │
-│      │                                          │            │              │ Confidence is moderate given the 18-month forecasting        │          │
-│      │                                          │            │              │ horizon and reliance on current policy trajectories.         │          │
-│ 10   │ Will Elon Musk post 220-239 tweets from  │ ✓ PASS     │       0.1500 │ The probability is low (15%) because Musk's historical       │   36.55s │
-│      │ December 5 to December 12, 2025?         │            │              │ activity (~10-20 tweets/day) suggests a typical weekly range │          │
-│      │                                          │            │              │ of 70-140 posts, making 220-239 tweets (~32/day) a           │          │
-│      │                                          │            │              │ significant outlier. While unpredictable bursts or major     │          │
-│      │                                          │            │              │ events could spike activity, sustained volume at this level  │          │
-│      │                                          │            │              │ would be unprecedented. Key uncertainties include Musk's     │          │
-│      │                                          │            │              │ future behavior changes and potential platform/tracker       │          │
-│      │                                          │            │              │ reliability issues. The base rate strongly contradicts this  │          │
-│      │                                          │            │              │ outcome absent extraordinary circumstances.                  │          │
-╰──────┴──────────────────────────────────────────┴────────────┴──────────────┴──────────────────────────────────────────────────────────────┴──────────╯
-
-🎉 All tests passed!
-
-📋 View agent logs? [y/n] (n): 
+ [AGENT] Running forecast for event: 46b27188-a0c2-43b9-b86d-2fddc8311239                                                                                                                        │
+│ [AGENT] Title: Will Real Oviedo win on 2025-12-14?                                                                                                                                              │
+│ [INFO] Available models: ['tngtech/DeepSeek-TNG-R1T2-Chimera', 'deepseek-ai/DeepSeek-V3.1', 'zai-org/GLM-4.5']                                                                                  │
+│ [AGENT] Research method: combined_web                                                                                                                                                           │
+│ [AGENT] Event: Will Real Oviedo win on 2025-12-14?...                                                                                                                                           │
+│ [PHASE 1] Researching event via Combined Web Search + Crawl...                                                                                                                                  │
+│ [PHASE 1] ✓ Web search found 0 results. Cost: $0.002500                                                                                                                                         │
+│ [PHASE 1] ✗ No search results, returning empty context                                                                                                                                          │
+│ [AGENT] ⚠ Research phase completed with no context (will proceed with event description only)                                                                                                   │
+│ [PHASE 2] Generating forecast with LLM...                                                                                                                                                       │
+│ [PHASE 2] Trying model 1/3: tngtech/DeepSeek-TNG-R1T2-Chimera                                                                                                                                   │
+│ [RETRY] Rate limited (429), retrying in 1.5s...                                                                                                                                                 │
+│ [RETRY] Rate limited (429), retrying in 2.25s...                                                                                                                                                │
+│ [PHASE 2] Error with tngtech/DeepSeek-TNG-R1T2-Chimera: Rate limit exceeded after 3 retries: Chutes API error: 429, message='Too Many Requests',                                                │
+│ url='https://llm.chutes.ai/v1/chat/completions'. Trying next model...                                                                                                                           │
+│ [PHASE 2] Trying model 2/3: deepseek-ai/DeepSeek-V3.1                                                                                                                                           │
+│ [RETRY] Rate limited (429), retrying in 1.5s...                                                                                                                                                 │
+│ [RETRY] Rate limited (429), retrying in 2.25s...                                                                                                                                                │
+│ [PHASE 2] Error with deepseek-ai/DeepSeek-V3.1: Rate limit exceeded after 3 retries: Chutes API error: 429, message='Too Many Requests', url='https://llm.chutes.ai/v1/chat/completions'.       │
+│ Trying next model...                                                                                                                                                                            │
+│ [PHASE 2] Trying model 3/3: zai-org/GLM-4.5                                                                                                                                                     │
+│ [RETRY] Rate limited (429), retrying in 1.5s...                                                                                                                                                 │
+│ [RETRY] Rate limited (429), retrying in 2.25s...                                                                                                                                                │
+│ [PHASE 2] Error with zai-org/GLM-4.5: Rate limit exceeded after 3 retries: Chutes API error: 429, message='Too Many Requests', url='https://llm.chutes.ai/v1/chat/completions'. Trying next     │
+│ model...                                                                                                                                                                                        │
+│ [PHASE 2] All models failed. Returning fallback prediction.                                                                                                                                     │
+│ [AGENT] Complete in 16.47s                                                                                                                                                                      │
+│ [AGENT] Total run cost: $0.002500                                                                                                                                                               │
+│ [AGENT_RUNNER] agent_main() completed                                                                                                                                                           │
+│ [AGENT_RUNNER] Prediction validated: 0.5                                                                                                                                                        │
+│ [AGENT_RUNNER] Writing output.json                                                                                                                                                              │
+│ [AGENT_RUNNER] output.json written successfully                                                                                                                                                 │
+│ [AGENT_RUNNER] Agent runner finished        
