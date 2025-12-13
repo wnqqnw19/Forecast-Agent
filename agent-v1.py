@@ -2,7 +2,9 @@ import asyncio
 import os
 import random
 import time
+import traceback
 from datetime import datetime
+from typing import Optional
 
 import httpx
 from pydantic import BaseModel
@@ -50,6 +52,9 @@ RESEARCH_METHOD = os.getenv("RESEARCH_METHOD", "combined_web")
 
 # Global cost tracking
 TOTAL_COST = 0.0
+
+# Logging configuration
+VERBOSE_LOGGING = os.getenv("VERBOSE_LOGGING", "true").lower() == "true"
 
 
 # =============================================================================
@@ -141,19 +146,37 @@ REASONING: [2-4 sentences explaining your probability estimate, key factors cons
 
 
 async def fetch_chutes_active_models(min_instances: int = 5) -> list[ChuteModelStatus]:
+    start_time = time.time()
+    log_phase("MODEL_CHECK", f"Fetching active models (min_instances={min_instances})...")
+    
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
+            log_api_request("GET", f"{CHUTES_URL}/status")
+            request_start = time.time()
             response = await client.get(f"{CHUTES_URL}/status")
+            request_duration = time.time() - request_start
+            log_api_response(response.status_code, request_duration, len(response.content) if hasattr(response, 'content') else None)
+            
             response.raise_for_status()
 
             chutes_statuses = [ChuteModelStatus.model_validate(item) for item in response.json()]
             filtered_chutes = [
                 chute for chute in chutes_statuses if chute.active_instance_count >= min_instances
             ]
+            
+            total_duration = time.time() - start_time
+            log_phase("MODEL_CHECK", f"Found {len(filtered_chutes)} active models", {
+                "total_checked": len(chutes_statuses),
+                "min_instances": min_instances,
+                "duration": f"{total_duration:.3f}s"
+            })
+            log_timing("fetch_chutes_active_models", total_duration, {"models_found": len(filtered_chutes)})
+            
             return filtered_chutes
 
     except Exception as e:
-        print(f"[WARNING] Failed to fetch chutes status: {e}")
+        total_duration = time.time() - start_time
+        log_error("Failed to fetch chutes status", e, {"duration": f"{total_duration:.3f}s"})
         return []
 
 
@@ -162,24 +185,50 @@ def get_available_models(all_models: list[str], active_chutes: list[ChuteModelSt
     available = [model for model in all_models if model in active_names]
 
     if available:
-        print(f"[INFO] Available models: {available}")
+        log_info(f"Available models: {available}", {
+            "count": len(available),
+            "total_preferred": len(all_models),
+            "active_chutes": len(active_chutes)
+        })
     else:
-        print("[WARNING] No preferred models available. Will try all from list.")
+        log_warning("No preferred models available. Will try all from list.", {
+            "preferred_models": all_models,
+            "active_chutes": [chute.name for chute in active_chutes]
+        })
         available = all_models  # Fallback: try anyway
 
     return available
 
 
 async def retry_with_backoff(func, max_retries: int = MAX_RETRIES):
+    operation_start = time.time()
     for attempt in range(max_retries):
         try:
-            return await func()
+            attempt_start = time.time()
+            result = await func()
+            attempt_duration = time.time() - attempt_start
+            if attempt > 0:
+                total_duration = time.time() - operation_start
+                log_info(f"Retry succeeded on attempt {attempt + 1}", {
+                    "attempt": attempt + 1,
+                    "attempt_duration": f"{attempt_duration:.3f}s",
+                    "total_duration": f"{total_duration:.3f}s"
+                })
+            return result
         except httpx.TimeoutException as e:
             if attempt < max_retries - 1:
                 delay = BASE_BACKOFF ** (attempt + 1)
-                print(f"[RETRY] Timeout, retrying in {delay}s...")
+                log_warning(f"Timeout on attempt {attempt + 1}/{max_retries}, retrying in {delay:.1f}s", {
+                    "attempt": attempt + 1,
+                    "max_retries": max_retries,
+                    "delay": f"{delay:.1f}s"
+                })
                 await asyncio.sleep(delay)
             else:
+                total_duration = time.time() - operation_start
+                log_error(f"Max retries exceeded after {max_retries} attempts", e, {
+                    "total_duration": f"{total_duration:.3f}s"
+                })
                 raise Exception(f"Max retries exceeded: {e}")
         except httpx.HTTPStatusError as e:
             try:
@@ -200,7 +249,12 @@ async def retry_with_backoff(func, max_retries: int = MAX_RETRIES):
                     retry_after = e.response.headers.get("Retry-After")
                     delay = calculate_rate_limit_delay(attempt, retry_after)
                     
-                    print(f"[RETRY] Rate limited (429), retrying in {delay:.1f}s (attempt {attempt + 1}/{max_retries})...")
+                    log_warning(f"Rate limited (429) on attempt {attempt + 1}/{max_retries}, retrying in {delay:.1f}s", {
+                        "attempt": attempt + 1,
+                        "max_retries": max_retries,
+                        "delay": f"{delay:.1f}s",
+                        "retry_after_header": retry_after if retry_after else "not provided"
+                    })
                     await asyncio.sleep(delay)
                 else:
                     # Extract clean error message
@@ -228,6 +282,90 @@ async def retry_with_backoff(func, max_retries: int = MAX_RETRIES):
 
 def clip_probability(prediction: float) -> float:
     return max(0.0, min(1.0, prediction))
+
+
+# =============================================================================
+# LOGGING UTILITIES
+# =============================================================================
+
+def log_info(message: str, details: Optional[dict] = None):
+    """Log informational message with optional details."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [INFO] {message}"
+    if details and VERBOSE_LOGGING:
+        detail_str = ", ".join(f"{k}={v}" for k, v in details.items())
+        log_msg += f" | {detail_str}"
+    print(log_msg)
+
+
+def log_warning(message: str, details: Optional[dict] = None):
+    """Log warning message with optional details."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [WARNING] {message}"
+    if details and VERBOSE_LOGGING:
+        detail_str = ", ".join(f"{k}={v}" for k, v in details.items())
+        log_msg += f" | {detail_str}"
+    print(log_msg)
+
+
+def log_error(message: str, error: Optional[Exception] = None, details: Optional[dict] = None):
+    """Log error message with exception and optional details."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [ERROR] {message}"
+    if error:
+        log_msg += f" | Exception: {type(error).__name__}: {str(error)}"
+        if VERBOSE_LOGGING:
+            log_msg += f"\n{traceback.format_exc()}"
+    if details and VERBOSE_LOGGING:
+        detail_str = ", ".join(f"{k}={v}" for k, v in details.items())
+        log_msg += f" | {detail_str}"
+    print(log_msg)
+
+
+def log_phase(phase: str, message: str, details: Optional[dict] = None):
+    """Log phase-specific message."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [{phase}] {message}"
+    if details and VERBOSE_LOGGING:
+        detail_str = ", ".join(f"{k}={v}" for k, v in details.items())
+        log_msg += f" | {detail_str}"
+    print(log_msg)
+
+
+def log_timing(operation: str, duration: float, details: Optional[dict] = None):
+    """Log timing information for an operation."""
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [TIMING] {operation} took {duration:.3f}s"
+    if details and VERBOSE_LOGGING:
+        detail_str = ", ".join(f"{k}={v}" for k, v in details.items())
+        log_msg += f" | {detail_str}"
+    print(log_msg)
+
+
+def log_api_request(method: str, url: str, payload: Optional[dict] = None):
+    """Log API request details."""
+    if not VERBOSE_LOGGING:
+        return
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [API_REQUEST] {method} {url}"
+    if payload:
+        # Truncate large payloads for readability
+        payload_str = str(payload)
+        if len(payload_str) > 200:
+            payload_str = payload_str[:200] + "... [truncated]"
+        log_msg += f" | Payload: {payload_str}"
+    print(log_msg)
+
+
+def log_api_response(status_code: int, duration: float, size: Optional[int] = None):
+    """Log API response details."""
+    if not VERBOSE_LOGGING:
+        return
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    log_msg = f"[{timestamp}] [API_RESPONSE] Status: {status_code} | Duration: {duration:.3f}s"
+    if size:
+        log_msg += f" | Size: {size} bytes"
+    print(log_msg)
 
 
 def calculate_rate_limit_delay(attempt: int, retry_after: str = None) -> float:
@@ -367,7 +505,8 @@ async def research_with_web_search(event: AgentData) -> str:
     Returns aggregated search results as context string.
     """
     global TOTAL_COST
-    print("[PHASE 1] Researching event via Web Search...")
+    phase_start = time.time()
+    log_phase("PHASE 1", "Researching event via Web Search...")
 
     try:
         async def web_search_call():
@@ -378,18 +517,29 @@ async def research_with_web_search(event: AgentData) -> str:
                     "count": 10,  # Number of search results to fetch
                     "run_id": RUN_ID,
                 }
-                print(f"[PHASE 1] Web search query: {query[:100]}...")
+                log_info(f"Web search query: {query[:100]}...", {"query_length": len(query)})
+                log_api_request("POST", f"{DESEARCH_URL}/web/search", payload)
+                
+                request_start = time.time()
                 response = await client.post(
                     f"{DESEARCH_URL}/web/search",
                     json=payload
                 )
+                request_duration = time.time() - request_start
+                log_api_response(response.status_code, request_duration, len(response.content) if hasattr(response, 'content') else None)
+                
                 response.raise_for_status()
                 return response.json()
 
         result = await retry_with_backoff(web_search_call)
         
         if not result or not result.get("results"):
-            print("[PHASE 1] Empty response or no results from web search")
+            phase_duration = time.time() - phase_start
+            log_warning("Empty response or no results from web search", {
+                "duration": f"{phase_duration:.3f}s",
+                "has_result": result is not None,
+                "has_results_key": "results" in result if result else False
+            })
             return ""
 
         # Extract context from response
@@ -398,14 +548,22 @@ async def research_with_web_search(event: AgentData) -> str:
         cost = result.get("cost", 0.0)
         TOTAL_COST += cost
 
+        log_info(f"Web search API response received", {
+            "results_count": len(results),
+            "cost": f"${cost:.6f}",
+            "response_keys": list(result.keys()) if result else []
+        })
+
         # Aggregate search results into context with better formatting
         context_parts = []
+        valid_results = 0
         for idx, item in enumerate(results[:10], 1):  # Limit to 10 results
             title = item.get("title", "").strip()
             snippet = (item.get("snippet", "") or item.get("description", "")).strip()
             url = item.get("url", "").strip()
             
             if snippet and title:
+                valid_results += 1
                 # Format: Title, snippet, and source URL
                 formatted_result = f"--- Result {idx} ---\nTitle: {title}\nContent: {snippet}"
                 if url:
@@ -415,28 +573,45 @@ async def research_with_web_search(event: AgentData) -> str:
 
         context = "\n".join(context_parts)
         
+        phase_duration = time.time() - phase_start
+        
         if context:
             context = context[:5000]  # Limit size
             preview = context[:300].replace("\n", " ")
-            print(f"[PHASE 1] ✓ Web search complete")
-            print(f"[PHASE 1]   Results found: {len(results)}")
-            print(f"[PHASE 1]   Context length: {len(context)} chars")
-            print(f"[PHASE 1]   Preview: {preview}...")
+            log_phase("PHASE 1", "✓ Web search complete", {
+                "results_found": len(results),
+                "valid_results": valid_results,
+                "context_length": len(context),
+                "cost": f"${cost:.6f}",
+                "total_cost": f"${TOTAL_COST:.6f}",
+                "duration": f"{phase_duration:.3f}s"
+            })
+            log_info(f"Preview: {preview}...")
         else:
-            print("[PHASE 1] ✗ No results from web search")
-
-        print(f"[PHASE 1] Cost: ${cost:.6f} | Total: ${TOTAL_COST:.6f}")
+            log_warning("No results from web search", {
+                "results_count": len(results),
+                "duration": f"{phase_duration:.3f}s"
+            })
 
         return context
 
     except httpx.HTTPStatusError as e:
-        print(f"[PHASE 1] Web search HTTP error {e.response.status_code}: {e}")
+        phase_duration = time.time() - phase_start
+        log_error(f"Web search HTTP error {e.response.status_code}", e, {
+            "status_code": e.response.status_code,
+            "duration": f"{phase_duration:.3f}s"
+        })
         return ""
     except httpx.TimeoutException as e:
-        print(f"[PHASE 1] Web search timeout: {e}")
+        phase_duration = time.time() - phase_start
+        log_error("Web search timeout", e, {"duration": f"{phase_duration:.3f}s"})
         return ""
     except Exception as e:
-        print(f"[PHASE 1] Web search failed: {type(e).__name__}: {e}. Continuing without context.")
+        phase_duration = time.time() - phase_start
+        log_error("Web search failed", e, {
+            "error_type": type(e).__name__,
+            "duration": f"{phase_duration:.3f}s"
+        })
         return ""
 
 async def research_with_web_crawl(event: AgentData, max_urls: int = 5) -> str:
@@ -746,21 +921,43 @@ async def research_event_with_fallback(event: AgentData, method: str = "auto") -
 
 
 async def call_llm(model: str, messages: list[dict]) -> tuple[str, float]:
+    call_start = time.time()
+    log_phase("PHASE 2", f"Calling LLM: {model}")
+    
     async with httpx.AsyncClient(timeout=45.0) as client:
         payload = {
             "model": model,
             "messages": messages,
             "run_id": RUN_ID,
         }  # Must ALWAYS include RUN_ID on body
+        
+        # Log request details
+        log_api_request("POST", f"{CHUTES_URL}/chat/completions", {
+            "model": model,
+            "message_count": len(messages),
+            "run_id": RUN_ID
+        })
+        
+        request_start = time.time()
         response = await client.post(
             f"{CHUTES_URL}/chat/completions",
             json=payload,
         )
+        request_duration = time.time() - request_start
+        log_api_response(response.status_code, request_duration, len(response.content) if hasattr(response, 'content') else None)
+        
         response.raise_for_status()
 
         data = response.json()
         content = data["choices"][0]["message"]["content"]
         cost = data.get("cost", 0.0)
+        
+        total_duration = time.time() - call_start
+        log_timing(f"call_llm({model})", total_duration, {
+            "response_length": len(content),
+            "cost": f"${cost:.6f}"
+        })
+        
         return content, cost
 
 
@@ -786,16 +983,28 @@ def parse_llm_response(response_text: str) -> tuple[float, str]:
 
 async def forecast_with_llm(event: AgentData, context: str, available_models: list[str]) -> dict:
     global TOTAL_COST
-    print("[PHASE 2] Generating forecast with LLM...")
+    phase_start = time.time()
+    log_phase("PHASE 2", "Generating forecast with LLM...", {
+        "available_models": len(available_models),
+        "context_length": len(context) if context else 0
+    })
 
     messages = build_forecast_messages(event, context)
+    log_info("Forecast messages prepared", {
+        "system_message_length": len(messages[0]["content"]) if messages else 0,
+        "user_message_length": len(messages[1]["content"]) if len(messages) > 1 else 0
+    })
 
     # Track if all models failed due to rate limits
     all_rate_limited = True
     
     # Try each available model in order
     for i, model in enumerate(available_models):
-        print(f"[PHASE 2] Trying model {i+1}/{len(available_models)}: {model}")
+        model_start = time.time()
+        log_phase("PHASE 2", f"Trying model {i+1}/{len(available_models)}: {model}", {
+            "model_index": i + 1,
+            "total_models": len(available_models)
+        })
 
         max_503_retries = 2
         backoff_503 = 1.5
@@ -810,9 +1019,19 @@ async def forecast_with_llm(event: AgentData, context: str, available_models: li
                 response_text, cost = await retry_with_backoff(llm_call)
                 TOTAL_COST += cost
                 prediction, reasoning = parse_llm_response(response_text)
-
-                print(f"[PHASE 2] Success with {model}: prediction={prediction}")
-                print(f"[PHASE 2] Cost: ${cost:.6f} | Total: ${TOTAL_COST:.6f}")
+                
+                model_duration = time.time() - model_start
+                phase_duration = time.time() - phase_start
+                
+                log_phase("PHASE 2", f"✓ Success with {model}", {
+                    "prediction": prediction,
+                    "reasoning_length": len(reasoning),
+                    "cost": f"${cost:.6f}",
+                    "total_cost": f"${TOTAL_COST:.6f}",
+                    "model_duration": f"{model_duration:.3f}s",
+                    "phase_duration": f"{phase_duration:.3f}s"
+                })
+                
                 return {
                     "event_id": event.event_id,
                     "prediction": prediction,
@@ -904,31 +1123,65 @@ async def run_agent(event: AgentData) -> dict:
     TOTAL_COST = 0.0  # Reset cost tracker for this run
 
     start_time = time.time()
+    log_info("=" * 80)
+    log_info("Starting agent run", {
+        "event_id": event.event_id,
+        "title": event.title[:60] + "..." if len(event.title) > 60 else event.title,
+        "cutoff": event.cutoff.strftime("%Y-%m-%d %H:%M UTC")
+    })
 
     # Check which models are available
+    model_check_start = time.time()
     active_chutes = await fetch_chutes_active_models(min_instances=MIN_INSTANCES)
     available_models = get_available_models(LLMS, active_chutes)
+    model_check_duration = time.time() - model_check_start
+    log_timing("Model availability check", model_check_duration)
 
     if not available_models:
-        print("[WARNING] No models available. Will attempt with preferred list anyway.")
+        log_warning("No models available. Will attempt with preferred list anyway.", {
+            "preferred_models": LLMS
+        })
         available_models = LLMS
 
     # Phase 1: Research (using configured method with fallback)
-    print(f"[AGENT] Research method: {RESEARCH_METHOD}")
-    print(f"[AGENT] Event: {event.title[:80]}...")
+    research_start = time.time()
+    log_info("Starting Phase 1: Research", {
+        "research_method": RESEARCH_METHOD,
+        "event_title": event.title[:80] + "..." if len(event.title) > 80 else event.title
+    })
     context = await research_event_with_fallback(event, method=RESEARCH_METHOD)
+    research_duration = time.time() - research_start
     
     if context:
-        print(f"[AGENT] ✓ Research phase complete ({len(context)} chars of context)")
+        log_info("✓ Research phase complete", {
+            "context_length": len(context),
+            "duration": f"{research_duration:.3f}s",
+            "cost": f"${TOTAL_COST:.6f}"
+        })
     else:
-        print(f"[AGENT] ⚠ Research phase completed with no context (will proceed with event description only)")
+        log_warning("Research phase completed with no context", {
+            "duration": f"{research_duration:.3f}s",
+            "note": "Will proceed with event description only"
+        })
 
     # Phase 2: Forecast
+    forecast_start = time.time()
+    log_info("Starting Phase 2: Forecast")
     result = await forecast_with_llm(event, context, available_models)
+    forecast_duration = time.time() - forecast_start
 
     elapsed = time.time() - start_time
-    print(f"[AGENT] Complete in {elapsed:.2f}s")
-    print(f"[AGENT] Total run cost: ${TOTAL_COST:.6f}")
+    
+    log_info("=" * 80)
+    log_info("Agent run complete", {
+        "total_duration": f"{elapsed:.2f}s",
+        "research_duration": f"{research_duration:.3f}s",
+        "forecast_duration": f"{forecast_duration:.3f}s",
+        "total_cost": f"${TOTAL_COST:.6f}",
+        "prediction": result.get("prediction"),
+        "event_id": result.get("event_id")
+    })
+    log_info("=" * 80)
 
     return result
 
@@ -943,8 +1196,28 @@ def agent_main(event_data: dict) -> dict:
     Returns:
         dict with keys: event_id, prediction, reasoning
     """
-    event = AgentData.model_validate(event_data)
-    print(f"\n[AGENT] Running forecast for event: {event.event_id}")
-    print(f"[AGENT] Title: {event.title}")
-
-    return asyncio.run(run_agent(event))
+    main_start = time.time()
+    log_info("\n" + "=" * 80)
+    log_info("Agent main entry point called")
+    
+    try:
+        event = AgentData.model_validate(event_data)
+        log_info("Event data validated", {
+            "event_id": event.event_id,
+            "title": event.title,
+            "description_length": len(event.description),
+            "metadata_keys": list(event.metadata.keys()) if event.metadata else []
+        })
+    except Exception as e:
+        log_error("Failed to validate event data", e)
+        raise
+    
+    result = asyncio.run(run_agent(event))
+    
+    main_duration = time.time() - main_start
+    log_info("Agent main completed", {
+        "total_duration": f"{main_duration:.2f}s",
+        "result_keys": list(result.keys()) if result else []
+    })
+    
+    return result
