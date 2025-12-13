@@ -1,5 +1,6 @@
 import asyncio
 import os
+import random
 import time
 from datetime import datetime
 
@@ -36,6 +37,12 @@ LLMS = [
 # Retry configuration
 MAX_RETRIES = 3
 BASE_BACKOFF = 1.5  # seconds
+
+# Rate limit specific configuration
+RATE_LIMIT_BASE_DELAY = 5.0  # Initial delay for rate limits (seconds)
+RATE_LIMIT_MAX_DELAY = 60.0  # Maximum delay between retries (seconds)
+RATE_LIMIT_MULTIPLIER = 2.0  # Multiplier for exponential backoff
+RATE_LIMIT_JITTER = 0.2  # Random jitter (20% of delay) to prevent thundering herd
 
 # Research method configuration
 # Options: "ai_search", "web_search", "web_crawl", "combined_web", "auto"
@@ -189,17 +196,11 @@ async def retry_with_backoff(func, max_retries: int = MAX_RETRIES):
 
             if e.response.status_code == 429:  # Rate limit
                 if attempt < max_retries - 1:
-                    # Check for Retry-After header, otherwise use exponential backoff
+                    # Use smart backoff calculation with Retry-After header support
                     retry_after = e.response.headers.get("Retry-After")
-                    if retry_after:
-                        try:
-                            delay = float(retry_after) + 1  # Add 1 second buffer
-                        except (ValueError, TypeError):
-                            delay = BASE_BACKOFF ** (attempt + 1) * 2  # Longer delay for 429
-                    else:
-                        # Use longer exponential backoff for rate limits
-                        delay = BASE_BACKOFF ** (attempt + 1) * 2
-                    print(f"[RETRY] Rate limited (429), retrying in {delay:.1f}s...")
+                    delay = calculate_rate_limit_delay(attempt, retry_after)
+                    
+                    print(f"[RETRY] Rate limited (429), retrying in {delay:.1f}s (attempt {attempt + 1}/{max_retries})...")
                     await asyncio.sleep(delay)
                 else:
                     # Extract clean error message
@@ -227,6 +228,52 @@ async def retry_with_backoff(func, max_retries: int = MAX_RETRIES):
 
 def clip_probability(prediction: float) -> float:
     return max(0.0, min(1.0, prediction))
+
+
+def calculate_rate_limit_delay(attempt: int, retry_after: str = None) -> float:
+    """
+    Calculate smart backoff delay for rate limit errors.
+    
+    Args:
+        attempt: Current retry attempt (0-indexed)
+        retry_after: Optional Retry-After header value from API
+    
+    Returns:
+        Delay in seconds before retry
+    """
+    if retry_after:
+        try:
+            # Retry-After can be seconds (int) or HTTP date string
+            if retry_after.isdigit():
+                delay = float(retry_after)
+            else:
+                # Try to parse HTTP date (RFC 7231)
+                from email.utils import parsedate_to_datetime
+                try:
+                    retry_date = parsedate_to_datetime(retry_after)
+                    delay = max(1.0, (retry_date.timestamp() - time.time()))
+                except Exception:
+                    delay = RATE_LIMIT_BASE_DELAY * (RATE_LIMIT_MULTIPLIER ** attempt)
+            # Add buffer and ensure minimum delay
+            delay = max(RATE_LIMIT_BASE_DELAY, delay + 2.0)
+        except (ValueError, TypeError):
+            delay = RATE_LIMIT_BASE_DELAY * (RATE_LIMIT_MULTIPLIER ** attempt)
+    else:
+        # Smart exponential backoff: base_delay * (multiplier ^ attempt)
+        delay = RATE_LIMIT_BASE_DELAY * (RATE_LIMIT_MULTIPLIER ** attempt)
+    
+    # Apply jitter to prevent thundering herd problem
+    # Jitter: random value between -jitter% and +jitter% of delay
+    jitter_amount = delay * RATE_LIMIT_JITTER * (2 * random.random() - 1)
+    delay = delay + jitter_amount
+    
+    # Cap at maximum delay
+    delay = min(delay, RATE_LIMIT_MAX_DELAY)
+    
+    # Ensure minimum delay
+    delay = max(1.0, delay)
+    
+    return delay
 
 
 # =============================================================================
