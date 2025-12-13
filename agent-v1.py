@@ -176,18 +176,46 @@ async def retry_with_backoff(func, max_retries: int = MAX_RETRIES):
                 raise Exception(f"Max retries exceeded: {e}")
         except httpx.HTTPStatusError as e:
             try:
-                error_detail = e.response.json().get("detail", str(e))
+                error_json = e.response.json()
+                # Try multiple possible error fields
+                error_detail = (
+                    error_json.get("detail") or 
+                    error_json.get("message") or 
+                    error_json.get("error") or 
+                    str(e)
+                )
             except Exception:
                 error_detail = e.response.text if hasattr(e.response, "text") else str(e)
 
             if e.response.status_code == 429:  # Rate limit
                 if attempt < max_retries - 1:
-                    delay = BASE_BACKOFF ** (attempt + 1)
-                    print(f"[RETRY] Rate limited (429), retrying in {delay}s...")
+                    # Check for Retry-After header, otherwise use exponential backoff
+                    retry_after = e.response.headers.get("Retry-After")
+                    if retry_after:
+                        try:
+                            delay = float(retry_after) + 1  # Add 1 second buffer
+                        except (ValueError, TypeError):
+                            delay = BASE_BACKOFF ** (attempt + 1) * 2  # Longer delay for 429
+                    else:
+                        # Use longer exponential backoff for rate limits
+                        delay = BASE_BACKOFF ** (attempt + 1) * 2
+                    print(f"[RETRY] Rate limited (429), retrying in {delay:.1f}s...")
                     await asyncio.sleep(delay)
                 else:
+                    # Extract clean error message
+                    error_msg = error_detail
+                    if isinstance(error_detail, str) and "Chutes API error" in error_detail:
+                        # Try to extract just the message part
+                        if "message=" in error_detail:
+                            try:
+                                msg_start = error_detail.find("message='") + 9
+                                msg_end = error_detail.find("'", msg_start)
+                                if msg_end > msg_start:
+                                    error_msg = error_detail[msg_start:msg_end]
+                            except Exception:
+                                pass
                     raise Exception(
-                        f"Rate limit exceeded after {max_retries} retries: {error_detail}"
+                        f"Rate limit exceeded after {max_retries} retries: {error_msg}"
                     )
             else:
                 # Don't retry other HTTP errors - re-raise with detail
@@ -488,7 +516,9 @@ async def research_with_combined_web(event: AgentData) -> str:
         print(f"[PHASE 1] ✓ Web search found {len(search_results)} results. Cost: ${search_cost:.6f}")
 
         if not search_results:
-            print("[PHASE 1] ✗ No search results, returning empty context")
+            # If no search results, try to extract any available information from the response
+            # or return empty to trigger fallback in research_event_with_fallback
+            print("[PHASE 1] ✗ No search results from web search, will trigger fallback")
             return ""
 
         # Step 2: Extract URLs and crawl them (filter out empty/None URLs)
@@ -713,12 +743,16 @@ async def forecast_with_llm(event: AgentData, context: str, available_models: li
 
     messages = build_forecast_messages(event, context)
 
+    # Track if all models failed due to rate limits
+    all_rate_limited = True
+    
     # Try each available model in order
     for i, model in enumerate(available_models):
         print(f"[PHASE 2] Trying model {i+1}/{len(available_models)}: {model}")
 
         max_503_retries = 2
         backoff_503 = 1.5
+        model_rate_limited = False
 
         for attempt in range(max_503_retries):
             try:
@@ -757,6 +791,14 @@ async def forecast_with_llm(event: AgentData, context: str, available_models: li
                             f"[PHASE 2] Model {model} still unavailable after {max_503_retries} retries{detail_msg}. Trying next model..."
                         )
                         break
+                elif e.response.status_code == 429:
+                    # Rate limit - handled by retry_with_backoff, but if it still fails, move to next model
+                    model_rate_limited = True
+                    detail_msg = f": {error_detail}" if error_detail else ""
+                    print(
+                        f"[PHASE 2] Model {model} rate limited (429){detail_msg}. Trying next model..."
+                    )
+                    break
                 else:
                     detail_msg = f": {error_detail}" if error_detail else ""
                     print(
@@ -765,14 +807,32 @@ async def forecast_with_llm(event: AgentData, context: str, available_models: li
                     break
 
             except Exception as e:
-                print(f"[PHASE 2] Error with {model}: {e}. Trying next model...")
+                error_str = str(e)
+                # Check if it's a rate limit error from retry_with_backoff
+                if "Rate limit exceeded" in error_str or "429" in error_str:
+                    model_rate_limited = True
+                    print(f"[PHASE 2] Model {model} rate limited: {error_str}. Trying next model...")
+                else:
+                    all_rate_limited = False  # Not all failures are rate limits
+                    print(f"[PHASE 2] Error with {model}: {error_str}. Trying next model...")
                 break
+        
+        # If this model wasn't rate limited, not all models are rate limited
+        if not model_rate_limited:
+            all_rate_limited = False
 
-    print("[PHASE 2] All models failed. Returning fallback prediction.")
+    # Determine failure reason
+    if all_rate_limited:
+        print("[PHASE 2] All models failed due to rate limits. Returning fallback prediction.")
+        reasoning = "Unable to generate forecast due to rate limiting on all available models. Returning neutral prediction."
+    else:
+        print("[PHASE 2] All models failed. Returning fallback prediction.")
+        reasoning = "Unable to generate forecast due to model availability issues. Returning neutral prediction."
+    
     return {
         "event_id": event.event_id,
         "prediction": 0.5,
-        "reasoning": "Unable to generate forecast due to model availability issues. Returning neutral prediction.",
+        "reasoning": reasoning,
     }
 
 
