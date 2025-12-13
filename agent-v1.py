@@ -9,6 +9,14 @@ from typing import Optional
 import httpx
 from pydantic import BaseModel
 
+# Try to import desearch_py, fallback to None if not available
+try:
+    from desearch_py import Desearch
+    DESEARCH_AVAILABLE = True
+except ImportError:
+    Desearch = None
+    DESEARCH_AVAILABLE = False
+
 # =============================================================================
 # ENVIRONMENT SETUP
 # =============================================================================
@@ -22,6 +30,15 @@ if not RUN_ID:
 PROXY_URL = os.getenv("SANDBOX_PROXY_URL", "http://sandbox_proxy")
 CHUTES_URL = f"{PROXY_URL}/api/gateway/chutes"
 DESEARCH_URL = f"{PROXY_URL}/api/gateway/desearch"
+
+# Fetch Desearch API key from environment
+DESEARCH_API_KEY = os.getenv("DESEARCH_API_KEY")
+desearch = None
+if DESEARCH_AVAILABLE and DESEARCH_API_KEY:
+    desearch = Desearch(DESEARCH_API_KEY)
+elif DESEARCH_AVAILABLE:
+    # Will log warning after logging functions are defined
+    pass
 
 
 # =============================================================================
@@ -502,6 +519,7 @@ def build_web_search_query(event: AgentData) -> str:
 async def research_with_web_search(event: AgentData) -> str:
     """
     Research event using web search endpoint.
+    Uses desearch_py library if available, otherwise falls back to HTTP API.
     Returns aggregated search results as context string.
     """
     global TOTAL_COST
@@ -509,58 +527,105 @@ async def research_with_web_search(event: AgentData) -> str:
     log_phase("PHASE 1", "Researching event via Web Search...")
 
     try:
-        async def web_search_call():
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                query = build_web_search_query(event)
-                payload = {
-                    "query": query,
-                    "count": 10,  # Number of search results to fetch
-                    "run_id": RUN_ID,
-                }
-                log_info(f"Web search query: {query[:100]}...", {"query_length": len(query)})
-                log_api_request("POST", f"{DESEARCH_URL}/web/search", payload)
-                
-                request_start = time.time()
-                response = await client.post(
-                    f"{DESEARCH_URL}/web/search",
-                    json=payload
-                )
-                request_duration = time.time() - request_start
-                log_api_response(response.status_code, request_duration, len(response.content) if hasattr(response, 'content') else None)
-                
-                response.raise_for_status()
-                return response.json()
-
-        result = await retry_with_backoff(web_search_call)
+        query = build_web_search_query(event)
+        log_info(f"Web search query: {query[:100]}...", {"query_length": len(query)})
         
-        if not result or not result.get("results"):
+        # Use desearch_py library if available, otherwise use HTTP API
+        if desearch:
+            async def web_search_call():
+                # Run synchronous library call in executor to avoid blocking
+                loop = asyncio.get_event_loop()
+                request_start = time.time()
+                log_api_request("LIBRARY", "desearch.basic_web_search", {"query": query, "num": 10})
+                
+                result = await loop.run_in_executor(
+                    None,
+                    lambda: desearch.basic_web_search(query=query, num=10, start=0)
+                )
+                
+                request_duration = time.time() - request_start
+                log_api_response(200, request_duration)
+                
+                # Convert library response to expected format
+                # Library returns list of results directly or dict with results
+                if isinstance(result, list):
+                    return {"results": result, "cost": 0.0}
+                elif isinstance(result, dict):
+                    # Ensure results key exists
+                    if "results" not in result:
+                        result["results"] = result.get("items", result.get("data", []))
+                    return result
+                else:
+                    return {"results": [], "cost": 0.0}
+            
+            result = await retry_with_backoff(web_search_call)
+        else:
+            # Fallback to HTTP API
+            async def web_search_call():
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    payload = {
+                        "query": query,
+                        "count": 10,  # Number of search results to fetch
+                        "run_id": RUN_ID,
+                    }
+                    log_api_request("POST", f"{DESEARCH_URL}/web/search", payload)
+                    
+                    request_start = time.time()
+                    response = await client.post(
+                        f"{DESEARCH_URL}/web/search",
+                        json=payload
+                    )
+                    request_duration = time.time() - request_start
+                    log_api_response(response.status_code, request_duration, len(response.content) if hasattr(response, 'content') else None)
+                    
+                    response.raise_for_status()
+                    return response.json()
+            
+            result = await retry_with_backoff(web_search_call)
+        
+        # Extract results from response (handle both library and API formats)
+        if isinstance(result, list):
+            results = result
+            cost = 0.0
+        elif isinstance(result, dict):
+            results = result.get("results", [])
+            cost = result.get("cost", 0.0)
+        else:
+            results = []
+            cost = 0.0
+        
+        if not results:
             phase_duration = time.time() - phase_start
             log_warning("Empty response or no results from web search", {
                 "duration": f"{phase_duration:.3f}s",
                 "has_result": result is not None,
-                "has_results_key": "results" in result if result else False
+                "result_type": type(result).__name__,
+                "using_library": desearch is not None
             })
             return ""
-
-        # Extract context from response
-        # Expected response format: {"results": [...], "cost": 0.0}
-        results = result.get("results", [])
-        cost = result.get("cost", 0.0)
         TOTAL_COST += cost
 
-        log_info(f"Web search API response received", {
+        log_info(f"Web search response received", {
             "results_count": len(results),
             "cost": f"${cost:.6f}",
-            "response_keys": list(result.keys()) if result else []
+            "response_type": type(result).__name__,
+            "using_library": desearch is not None
         })
 
         # Aggregate search results into context with better formatting
         context_parts = []
         valid_results = 0
         for idx, item in enumerate(results[:10], 1):  # Limit to 10 results
-            title = item.get("title", "").strip()
-            snippet = (item.get("snippet", "") or item.get("description", "")).strip()
-            url = item.get("url", "").strip()
+            # Handle different field names from library vs API
+            title = (item.get("title") or item.get("name") or "").strip()
+            snippet = (
+                item.get("snippet") or 
+                item.get("description") or 
+                item.get("text") or 
+                item.get("content") or 
+                ""
+            ).strip()
+            url = (item.get("url") or item.get("link") or item.get("href") or "").strip()
             
             if snippet and title:
                 valid_results += 1
@@ -1196,6 +1261,16 @@ def agent_main(event_data: dict) -> dict:
     Returns:
         dict with keys: event_id, prediction, reasoning
     """
+    # Initialize desearch if available (after logging functions are defined)
+    global desearch
+    if DESEARCH_AVAILABLE and DESEARCH_API_KEY and desearch is None:
+        desearch = Desearch(DESEARCH_API_KEY)
+        log_info("Desearch library initialized", {"api_key_set": True})
+    elif DESEARCH_AVAILABLE and desearch is None:
+        log_warning("Desearch library available but API key not set. Will use HTTP API.")
+    elif not DESEARCH_AVAILABLE:
+        log_warning("Desearch library not available. Will use HTTP API.")
+    
     main_start = time.time()
     log_info("\n" + "=" * 80)
     log_info("Agent main entry point called")
