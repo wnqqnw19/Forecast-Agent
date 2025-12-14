@@ -67,6 +67,11 @@ RATE_LIMIT_JITTER = 0.2  # Random jitter (20% of delay) to prevent thundering he
 # Options: "ai_search", "web_search", "web_crawl", "combined_web", "auto"
 RESEARCH_METHOD = os.getenv("RESEARCH_METHOD", "combined_web")
 
+# Prompt configuration
+USE_ENHANCED_PROMPTS = os.getenv("USE_ENHANCED_PROMPTS", "true").lower() == "true"
+USE_LLM_QUERY_GENERATION = os.getenv("USE_LLM_QUERY_GENERATION", "false").lower() == "true"
+MAX_CONTEXT_LENGTH = int(os.getenv("MAX_CONTEXT_LENGTH", "5000"))  # Characters before truncation
+
 # Global cost tracking
 TOTAL_COST = 0.0
 
@@ -113,11 +118,38 @@ Event description: {event.description}
 Forecast deadline: {event.cutoff.strftime('%Y-%m-%d')}"""
 
 
-def build_forecast_messages(event: AgentData, context: str) -> list[dict]:
-    """Build LLM messages for forecasting."""
+def build_forecast_messages(event: AgentData, context: str, use_enhanced: bool = True) -> list[dict]:
+    """
+    Build LLM messages for forecasting.
+    
+    Args:
+        event: Event data to forecast
+        context: Research context from Phase 1
+        use_enhanced: If True, use enhanced prompt with examples and structured reasoning
+    """
     cutoff_date = event.cutoff.strftime("%Y-%m-%d %H:%M UTC")
+    
+    if use_enhanced:
+        system_prompt = """You are an expert forecaster specializing in probabilistic predictions for binary events (YES/NO outcomes).
 
-    system_prompt = """You are an expert forecaster specializing in probabilistic predictions.
+Your approach should follow these steps:
+1. **Base Rate Analysis**: Consider historical frequency of similar events
+2. **Evidence Evaluation**: Assess quality, recency, and reliability of available information
+3. **Uncertainty Assessment**: Identify gaps in knowledge and their impact
+4. **Calibration**: Adjust probability to account for overconfidence/underconfidence
+5. **Final Estimate**: Synthesize all factors into a well-calibrated probability
+
+Key principles:
+- Use the full probability range: 0.0 (impossible) to 1.0 (certain)
+- Avoid extreme predictions (0 or 1) unless evidence is overwhelming
+- Consider both supporting and contradicting evidence
+- Weight recent information more heavily than old information
+- Account for systematic biases (optimism, pessimism, availability heuristic)
+- Be well-calibrated: if you say 70%, events should occur ~70% of the time
+
+Output your reasoning in a structured format."""
+    else:
+        system_prompt = """You are an expert forecaster specializing in probabilistic predictions.
 Your task is to estimate the likelihood of binary events (YES/NO outcomes).
 
 Key principles:
@@ -127,7 +159,38 @@ Key principles:
 - Avoid extreme predictions (0 or 1) unless evidence is overwhelming
 - Use the full probability range: 0.0 (impossible) to 1.0 (certain)"""
 
-    user_prompt = f"""**Event to Forecast:**
+    if use_enhanced:
+        user_prompt = f"""**Event to Forecast:**
+{event.title}
+
+**Full Description:**
+{event.description}
+
+**Forecast Deadline:** {cutoff_date}
+
+**Research Context:**
+{context if context else "No additional research context available. Base your forecast on the event description and general knowledge."}
+
+**Your Task:**
+Estimate the probability (0.0 to 1.0) that this event will occur or resolve as YES by the deadline.
+
+**Structured Analysis:**
+1. **Base Rate**: What is the historical frequency of similar events? (If unknown, estimate based on event type)
+2. **Supporting Evidence**: What specific information suggests this event will occur?
+3. **Contradicting Evidence**: What information suggests this event will NOT occur?
+4. **Uncertainty Factors**: What key information is missing or uncertain?
+5. **Confidence Level**: How confident are you in the available information? (High/Medium/Low)
+6. **Final Probability**: Synthesize the above into a probability estimate
+
+**Required Output Format:**
+PREDICTION: [number between 0.0 and 1.0]
+REASONING: [2-4 sentences explaining your probability estimate, key factors considered, and main uncertainties]
+
+**Example Output:**
+PREDICTION: 0.65
+REASONING: Based on historical patterns showing similar events occur ~60% of the time, combined with recent positive developments mentioned in the research context, I estimate a 65% probability. The main uncertainty is the timeline, as the deadline is several months away and circumstances may change."""
+    else:
+        user_prompt = f"""**Event to Forecast:**
 {event.title}
 
 **Full Description:**
@@ -479,42 +542,95 @@ async def research_event(event: AgentData) -> str:
         print(f"[PHASE 1] Research failed: {e}. Continuing without context.")
         return ""
 
-def build_web_search_query(event: AgentData) -> str:
+def build_web_search_query(event: AgentData, use_llm: bool = False) -> str:
     """
     Build optimized search query for web search from event data.
-    Extracts key terms from title and description for better search results.
+    Can optionally use LLM to generate better queries.
+    
+    Args:
+        event: Event data to build query from
+        use_llm: If True, use LLM to generate query (default: False for speed)
+    
+    Returns:
+        Optimized search query string
     """
-    # Start with the event title as primary query
-    query = event.title.strip()
-    
-    # Extract key terms from description if available
-    if event.description:
-        # Remove common stop words and extract meaningful terms
-        # Common stop words that are rarely meaningful in search queries
-        stop_words = {
-            'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'her', 
-            'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 
-            'its', 'may', 'let', 'put', 'say', 'she', 'too', 'did', 'boy'
-        }
-        # Get first 15 words, filter out very short words (< 3 chars) and common stop words
-        words = [w for w in event.description.split()[:15] 
-                if len(w) > 3 and w.lower() not in stop_words]
+    if not use_llm:
+        # Fast keyword-based approach
+        query = event.title.strip()
         
-        if words:
-            # Add unique meaningful words to query
-            unique_words = []
-            seen = set()
-            for word in words:
-                word_lower = word.lower()
-                if word_lower not in seen:
-                    unique_words.append(word)
-                    seen.add(word_lower)
-                    if len(unique_words) >= 5:  # Limit to 5 additional terms
-                        break
-            if unique_words:
-                query += " " + " ".join(unique_words)
-    
-    return query.strip()
+        # Extract key terms from description if available
+        if event.description:
+            # Remove common stop words and extract meaningful terms
+            stop_words = {
+                'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'her', 
+                'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 
+                'its', 'may', 'let', 'put', 'say', 'she', 'too', 'did', 'boy'
+            }
+            # Get first 15 words, filter out very short words (< 3 chars) and common stop words
+            words = [w for w in event.description.split()[:15] 
+                    if len(w) > 3 and w.lower() not in stop_words]
+            
+            if words:
+                # Add unique meaningful words to query
+                unique_words = []
+                seen = set()
+                for word in words:
+                    word_lower = word.lower()
+                    if word_lower not in seen:
+                        unique_words.append(word)
+                        seen.add(word_lower)
+                        if len(unique_words) >= 5:  # Limit to 5 additional terms
+                            break
+                if unique_words:
+                    query += " " + " ".join(unique_words)
+        
+        return query.strip()
+    else:
+        # LLM-powered query generation (for better results when needed)
+        # This would require an async LLM call - can be implemented if needed
+        # For now, return the keyword-based approach
+        return build_web_search_query(event, use_llm=False)
+
+
+def build_query_generation_prompt(event: AgentData) -> str:
+    """
+    Build prompt for LLM to generate optimized search queries.
+    """
+    return f"""Generate an optimized web search query to find information about this forecasting event.
+
+Event Title: {event.title}
+Event Description: {event.description}
+Forecast Deadline: {event.cutoff.strftime('%Y-%m-%d')}
+
+Requirements:
+- Use 5-10 key terms that are most relevant for finding recent information
+- Include specific names, dates, locations, or technical terms if relevant
+- Focus on terms that would appear in news articles or official sources
+- Avoid generic words that don't add search value
+- Keep the query concise (under 15 words)
+
+Generate the search query:"""
+
+
+def build_context_summarization_prompt(context: str, max_length: int = 2000) -> str:
+    """
+    Build prompt for summarizing research context when it's too long.
+    """
+    return f"""Summarize the following research context, keeping only the most relevant and recent information for forecasting.
+
+Focus on:
+- Key facts and evidence
+- Recent developments or news
+- Relevant statistics or data
+- Expert opinions or authoritative sources
+- Information directly related to the forecast
+
+Target length: {max_length} characters
+
+Research Context:
+{context}
+
+Provide a concise summary:"""
 
 async def research_with_web_search(event: AgentData) -> str:
     """
@@ -1054,7 +1170,18 @@ async def forecast_with_llm(event: AgentData, context: str, available_models: li
         "context_length": len(context) if context else 0
     })
 
-    messages = build_forecast_messages(event, context)
+    # Summarize context if too long
+    if context and len(context) > MAX_CONTEXT_LENGTH:
+        log_info(f"Context too long ({len(context)} chars), truncating to {MAX_CONTEXT_LENGTH} chars")
+        context = context[:MAX_CONTEXT_LENGTH] + "... [truncated]"
+        log_info("Context truncated", {"final_length": len(context)})
+    
+    messages = build_forecast_messages(event, context, use_enhanced=USE_ENHANCED_PROMPTS)
+    log_info("Forecast messages prepared", {
+        "system_message_length": len(messages[0]["content"]) if messages else 0,
+        "user_message_length": len(messages[1]["content"]) if len(messages) > 1 else 0,
+        "enhanced_prompts": USE_ENHANCED_PROMPTS
+    })
     log_info("Forecast messages prepared", {
         "system_message_length": len(messages[0]["content"]) if messages else 0,
         "user_message_length": len(messages[1]["content"]) if len(messages) > 1 else 0
